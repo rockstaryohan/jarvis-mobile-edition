@@ -6,7 +6,9 @@
     apiKey: 'jarvis_gemini_key',
     legacyApiKey: 'jarvis_key',
     model: 'jarvis_model',
+    commanderName: 'jarvis_commander_name',
     userName: 'jarvis_user_name',
+    userNameCustom: 'jarvis_user_name_custom',
     theme: 'jarvis_theme',
     autoSpeak: 'jarvis_auto_speak',
     hudSfx: 'jarvis_hud_sfx',
@@ -77,6 +79,7 @@
     keyFeedback: $('key-feedback'),
     modelSelect: $('model-select'),
     customModelInput: $('custom-model-input'),
+    commanderNameInput: $('commander-name-input'),
     userNameInput: $('user-name-input'),
     themeSelect: $('theme-select'),
     autoSpeakToggle: $('auto-speak-toggle'),
@@ -127,7 +130,11 @@
   }
 
   let selectedModel = localStorage.getItem(KEYS.model) || 'gemini-2.5-flash';
-  let userName = (localStorage.getItem(KEYS.userName) || 'Sir').trim() || 'Sir';
+  let commanderName = (localStorage.getItem(KEYS.commanderName) || 'yohanrockstar').trim() || 'yohanrockstar';
+  const hasCustomAddress = localStorage.getItem(KEYS.userNameCustom) === 'true';
+  let userName = hasCustomAddress
+    ? ((localStorage.getItem(KEYS.userName) || 'Yohan Sir').trim() || 'Yohan Sir')
+    : 'Yohan Sir';
   let autoSpeak = localStorage.getItem(KEYS.autoSpeak) !== 'false';
   let hudSfxEnabled = localStorage.getItem(KEYS.hudSfx) !== 'false';
   let selectedVoiceUri = localStorage.getItem(KEYS.voiceUri) || '';
@@ -404,12 +411,21 @@
     }
   }
 
-  function applyUserName(name) {
-    userName = (name || 'Sir').trim() || 'Sir';
-    localStorage.setItem(KEYS.userName, userName);
+  function applyCommanderName(name, persist = true) {
+    commanderName = (name || 'yohanrockstar').trim() || 'yohanrockstar';
+    if (persist) localStorage.setItem(KEYS.commanderName, commanderName);
+    if (el.profileName) el.profileName.textContent = commanderName;
+    if (el.profileAvatar) el.profileAvatar.textContent = commanderName[0].toUpperCase();
+    if (el.commanderNameInput && el.commanderNameInput.value !== commanderName) el.commanderNameInput.value = commanderName;
+  }
+
+  function applyUserName(name, isUserEdit = false) {
+    userName = (name || 'Yohan Sir').trim() || 'Yohan Sir';
+    if (isUserEdit) {
+      localStorage.setItem(KEYS.userName, userName);
+      localStorage.setItem(KEYS.userNameCustom, 'true');
+    }
     if (el.heroUserName) el.heroUserName.textContent = userName;
-    if (el.profileName) el.profileName.textContent = userName;
-    if (el.profileAvatar) el.profileAvatar.textContent = userName[0].toUpperCase();
     if (el.userNameInput && el.userNameInput.value !== userName) el.userNameInput.value = userName;
   }
 
@@ -1915,6 +1931,7 @@
   function openSettings() {
     if (el.apiKeyInput) el.apiKeyInput.value = API_KEY;
     if (el.keyFeedback) el.keyFeedback.textContent = '';
+    if (el.commanderNameInput) el.commanderNameInput.value = commanderName;
     if (el.userNameInput) el.userNameInput.value = userName;
     if (el.autoSpeakToggle) el.autoSpeakToggle.checked = autoSpeak;
     if (el.hudSfxToggle) el.hudSfxToggle.checked = hudSfxEnabled;
@@ -2116,7 +2133,8 @@
       }
     });
 
-    el.userNameInput.addEventListener('input', () => applyUserName(el.userNameInput.value));
+    el.commanderNameInput.addEventListener('input', () => applyCommanderName(el.commanderNameInput.value, true));
+    el.userNameInput.addEventListener('input', () => applyUserName(el.userNameInput.value, true));
     el.themeSelect.addEventListener('change', () => applyTheme(el.themeSelect.value));
     el.autoSpeakToggle.addEventListener('change', () => {
       autoSpeak = el.autoSpeakToggle.checked;
@@ -2176,7 +2194,8 @@
 
   // ===== 17. BOOTSTRAP =====
   loadInitialState();
-  applyUserName(userName);
+  applyCommanderName(commanderName, false);
+  applyUserName(userName, false);
   applyTheme(localStorage.getItem(KEYS.theme) || 'stark-cyan');
   renderHistoryList();
   renderNotesList();

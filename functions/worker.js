@@ -7,7 +7,7 @@
  *   - CHAT_ID (or TELEGRAM_CHAT_ID): Target Telegram chat ID
  * Optional Secrets / Vars:
  *   - GEMINI_API_KEY: Enables AI-written J.A.R.V.I.S briefing summary
- *   - COMMANDER_NAME: Defaults to "Sir"
+ *   - COMMANDER_NAME: Defaults to "Yohan Sir"
  *   - LAT / LON: Optional coordinates for local Open-Meteo weather
  *   - TRIGGER_SECRET: Bearer token required for manual POST /trigger requests
  */
@@ -75,7 +75,7 @@ async function gatherBriefingData(env) {
 }
 
 async function formatBriefingWithGemini(env, data) {
-  const commander = env.COMMANDER_NAME || 'Sir';
+  const commander = env.COMMANDER_NAME || 'Yohan Sir';
   const fallbackLines = [
     `Good morning, ${commander}. J.A.R.V.I.S Morning Briefing:`,
     data.weather ? `• Weather: ${data.weather}` : null,
