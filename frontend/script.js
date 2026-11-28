@@ -20,7 +20,7 @@
     notes: 'jarvis_notes_v1'
   };
 
-  const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-flash-latest'];
+  const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.6-flash'];
   const DEPRECATED_MODELS = new Set([
     'gemini-2.5-flash',
     'gemini-2.5-pro',
@@ -859,6 +859,11 @@
     });
   }
 
+  function extractApiErrorMessage(data, fallbackMsg) {
+    const err = Array.isArray(data) ? data[0]?.error : data?.error;
+    return err?.message || fallbackMsg;
+  }
+
   function isInvalidApiKeyError(message = '', status = 0) {
     if (status === 401 || status === 403) return true;
     return /api key not valid|api_key_invalid|permission denied|unauthorized/i.test(message);
@@ -866,11 +871,12 @@
 
   function isRetryableGeminiError(message = '', status = 0) {
     if (isInvalidApiKeyError(message, status)) return false;
-    if (status === 429 || status === 503 || status >= 500 || status === 404 || status === 400) return true;
-    return /high demand|temporar|quota|rate|unavailable|not found|deprecated|no longer available|overload|aborted|timeout/i.test(message);
+    if (/timed out|aborted|timeout/i.test(message)) return false;
+    if (status === 429 || status === 503 || status >= 500 || status === 404) return true;
+    return /high demand|temporar|quota|rate|unavailable|not found|deprecated|no longer available|overload/i.test(message);
   }
 
-  async function fetchGeminiWithTimeout(url, body, timeoutMs = 20000) {
+  async function fetchGeminiWithTimeout(url, body, timeoutMs = 45000) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
@@ -887,12 +893,24 @@
       return { response, data };
     } catch (err) {
       if (err?.name === 'AbortError') {
-        throw new Error('Gemini request timed out after 20s.');
+        throw new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s. Check your network/VPN or try another model in HUD Settings.`);
       }
       throw err;
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  async function requestGenerateContentEndpoint(model, contents, systemInstruction, useLowThinking) {
+    const body = { contents };
+    if (systemInstruction) {
+      body.systemInstruction = { parts: [{ text: systemInstruction }] };
+    }
+    if (useLowThinking && /^gemini-3\./i.test(model)) {
+      body.generationConfig = { thinkingConfig: { thinkingLevel: 'low' } };
+    }
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    return await fetchGeminiWithTimeout(url, body, 45000);
   }
 
   async function requestGeminiGenerateContent(contents, systemInstruction = getSystemInstruction()) {
@@ -905,52 +923,54 @@
     let lastError = null;
 
     for (const model of candidates) {
-      // 1. Try recommended Interactions API first
-      try {
-        const payload = {
-          model,
-          input: convertContentsToInteractionInput(contents),
-          store: false
-        };
-        if (systemInstruction) payload.system_instruction = systemInstruction;
-
-        const { response, data } = await fetchGeminiWithTimeout(
-          'https://generativelanguage.googleapis.com/v1beta/interactions',
-          payload
-        );
-        if (response.ok && !data?.error) {
-          const reply = extractGeminiText(data);
-          if (reply) return reply;
-        } else {
-          const msg = data?.error?.message || `Interactions failed (${response.status})`;
-          lastError = new Error(msg);
-          if (isInvalidApiKeyError(msg, response.status)) throw lastError;
-        }
-      } catch (err) {
-        lastError = err;
-        if (isInvalidApiKeyError(err?.message || '')) throw err;
+      if (document.body.classList.contains('is-thinking') && el.thinkingLabel) {
+        el.thinkingLabel.textContent = `Querying ${model}...`;
       }
 
-      // 2. Fallback to generateContent endpoint for the same model
+      // 1. Primary fast path: generateContent with low thinking latency for Gemini 3.x
       try {
-        const body = { contents };
-        if (systemInstruction) {
-          body.systemInstruction = { parts: [{ text: systemInstruction }] };
+        let { response, data } = await requestGenerateContentEndpoint(model, contents, systemInstruction, true);
+        if (!response.ok && response.status === 400 && /thinking|generationConfig/i.test(extractApiErrorMessage(data, ''))) {
+          ({ response, data } = await requestGenerateContentEndpoint(model, contents, systemInstruction, false));
         }
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-        const { response, data } = await fetchGeminiWithTimeout(url, body);
-        if (!response.ok || data?.error) {
-          const msg = data?.error?.message || `Gemini request failed (${response.status})`;
-          lastError = new Error(msg);
-          if (isRetryableGeminiError(msg, response.status)) continue;
-          throw lastError;
-        }
-        const reply = extractGeminiText(data);
-        if (!reply) {
+
+        const apiErrMsg = extractApiErrorMessage(data, `Gemini request failed (${response.status})`);
+        if (response.ok && !(Array.isArray(data) ? data[0]?.error : data?.error)) {
+          const reply = extractGeminiText(data);
+          if (reply) return reply;
           const reason = data?.candidates?.[0]?.finishReason;
           throw new Error(reason ? `Gemini finished with ${reason} and no text.` : 'Gemini returned an empty response.');
         }
-        return reply;
+
+        lastError = new Error(apiErrMsg);
+        if (isInvalidApiKeyError(apiErrMsg, response.status)) throw lastError;
+
+        // 2. If generateContent says model requires Interactions API or is 404, try Interactions API
+        if (response.status === 404 || /interactions api|not found|unsupported/i.test(apiErrMsg)) {
+          const payload = {
+            model,
+            input: convertContentsToInteractionInput(contents),
+            store: false
+          };
+          if (systemInstruction) payload.system_instruction = systemInstruction;
+          if (/^gemini-3\./i.test(model)) payload.generation_config = { thinking_level: 'low' };
+
+          const inter = await fetchGeminiWithTimeout(
+            'https://generativelanguage.googleapis.com/v1beta/interactions?api_revision=2026-05-20',
+            payload,
+            45000
+          );
+          const interErr = extractApiErrorMessage(inter.data, `Interactions failed (${inter.response.status})`);
+          if (inter.response.ok && !(Array.isArray(inter.data) ? inter.data[0]?.error : inter.data?.error)) {
+            const reply = extractGeminiText(inter.data);
+            if (reply) return reply;
+          } else {
+            lastError = new Error(interErr);
+            if (isInvalidApiKeyError(interErr, inter.response.status)) throw lastError;
+          }
+        }
+
+        if (!isRetryableGeminiError(lastError.message, response.status)) throw lastError;
       } catch (err) {
         lastError = err;
         if (!isRetryableGeminiError(err?.message || '')) throw err;
