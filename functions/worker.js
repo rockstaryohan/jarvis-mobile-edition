@@ -89,7 +89,7 @@ async function formatBriefingWithGemini(env, data) {
   try {
     const prompt = `Write a concise, witty Iron Man J.A.R.V.I.S morning briefing for ${commander} using ONLY these verified facts:\n${JSON.stringify(data, null, 2)}`;
     const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
       {
         method: 'POST',
         headers: {

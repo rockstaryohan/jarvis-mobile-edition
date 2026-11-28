@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jarvis-stark-hud-v1';
+const CACHE_NAME = 'jarvis-stark-hud-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -34,16 +34,16 @@ self.addEventListener('fetch', event => {
   // Keep external APIs (Gemini, weather, news, crypto, fonts) live-only
   if (url.origin !== self.location.origin) return;
 
+  // Network-first for app shell so GitHub Pages updates apply immediately, with offline cache fallback
   event.respondWith(
-    caches.match(request).then(cached => {
-      if (cached) return cached;
-      return fetch(request).then(networkResponse => {
+    fetch(request)
+      .then(networkResponse => {
         if (networkResponse && networkResponse.status === 200) {
           const clone = networkResponse.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(request, clone));
         }
         return networkResponse;
-      });
-    })
+      })
+      .catch(() => caches.match(request))
   );
 });

@@ -9,7 +9,7 @@ An Iron Man–inspired **Personal AI Assistant** built as a mobile-first **Progr
 ## Key Features
 
 - **Stark HUD Command Center:** Reactive Arc Reactor core with live Canvas waveform rings (`IDLE`, `LISTENING`, `THINKING`, `SPEAKING`, `ERROR`) and switchable themes (**Mark VII Cyan**, **Mark LXXXV Crimson & Gold**, **Stealth Obsidian**).
-- **Gemini AI Brain:** Multi-turn memory via `generativelanguage.googleapis.com` with automatic model fallback (`gemini-2.5-flash`, `gemini-flash-latest`, `gemini-2.0-flash`, or custom model IDs).
+- **Gemini AI Brain:** Multi-turn memory via `generativelanguage.googleapis.com` (`gemini-3.8-flash` via Interactions & `generateContent` APIs) with automatic model fallback (`gemini-3.6-flash`, `gemini-flash-latest`, or custom model IDs).
 - **Hands-Free Voice & Wake Word:** One-tap mic input plus continuous `"Hey Jarvis"` wake-word loop, natural English Text-to-Speech, and optional Web Audio HUD chimes.
 - **Visual Optics (Vision + Live Camera):** Upload any image or snap a photo directly through the built-in Live Camera modal for Gemini multimodal analysis.
 - **Live System Telemetry:** Real-time `AI CORE`, `NETWORK`, `VOICE`, `MEMORY`, `NOTES`, and `BATTERY` indicators.

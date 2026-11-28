@@ -311,6 +311,7 @@
           </div>
           <div class="key-actions">
             <button class="hud-action-btn" id="save-api-key" type="button">Save Key</button>
+            <button class="hud-secondary-btn" id="test-api-key" type="button">Test Key</button>
             <button class="hud-secondary-btn" id="remove-api-key" type="button">Remove</button>
           </div>
           <span class="settings-feedback" id="key-feedback" aria-live="polite"></span>
@@ -320,12 +321,12 @@
           <label for="model-select">Gemini Model</label>
           <p>Automatic fallback triggers if the primary model is throttled.</p>
           <select id="model-select">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash (Recommended)</option>
+            <option value="gemini-3.6-flash">gemini-3.6-flash (Fast Fallback)</option>
             <option value="gemini-flash-latest">gemini-flash-latest (Auto-Updated)</option>
             <option value="custom">Custom Model ID...</option>
           </select>
-          <input id="custom-model-input" type="text" placeholder="Enter model ID, e.g. gemini-3.6-flash" hidden>
+          <input id="custom-model-input" type="text" placeholder="Enter model ID, e.g. gemini-3.8-pro" hidden>
         </div>
 
         <div class="settings-group">

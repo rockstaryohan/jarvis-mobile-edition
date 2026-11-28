@@ -20,7 +20,14 @@
     notes: 'jarvis_notes_v1'
   };
 
-  const DEFAULT_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'];
+  const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-flash-latest'];
+  const DEPRECATED_MODELS = new Set([
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash',
+    'gemini-1.5-pro'
+  ]);
   const LANG_CODES = {
     telugu: 'te', hindi: 'hi', tamil: 'ta', kannada: 'kn', malayalam: 'ml',
     spanish: 'es', french: 'fr', german: 'de', japanese: 'ja', korean: 'ko',
@@ -75,6 +82,7 @@
     apiKeyInput: $('api-key-input'),
     toggleKeyVis: $('toggle-key-vis'),
     saveApiKey: $('save-api-key'),
+    testApiKey: $('test-api-key'),
     removeApiKey: $('remove-api-key'),
     keyFeedback: $('key-feedback'),
     modelSelect: $('model-select'),
@@ -124,12 +132,17 @@
   };
 
   // ===== 3. STATE =====
-  let API_KEY = localStorage.getItem(KEYS.apiKey) || localStorage.getItem(KEYS.legacyApiKey) || '';
+  let API_KEY = (localStorage.getItem(KEYS.apiKey) || localStorage.getItem(KEYS.legacyApiKey) || '').trim();
   if (API_KEY && !localStorage.getItem(KEYS.apiKey)) {
     localStorage.setItem(KEYS.apiKey, API_KEY);
   }
 
-  let selectedModel = localStorage.getItem(KEYS.model) || 'gemini-2.5-flash';
+  let storedModel = (localStorage.getItem(KEYS.model) || '').trim();
+  if (!storedModel || DEPRECATED_MODELS.has(storedModel)) {
+    storedModel = 'gemini-3.8-flash';
+    localStorage.setItem(KEYS.model, storedModel);
+  }
+  let selectedModel = storedModel;
   let commanderName = (localStorage.getItem(KEYS.commanderName) || 'yohanrockstar').trim() || 'yohanrockstar';
   const hasCustomAddress = localStorage.getItem(KEYS.userNameCustom) === 'true';
   let userName = hasCustomAddress
@@ -807,6 +820,18 @@
   }
 
   function extractGeminiText(data) {
+    if (typeof data?.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
+    const steps = Array.isArray(data?.steps) ? data.steps : Array.isArray(data?.outputs) ? data.outputs : [];
+    if (steps.length) {
+      const interactionReply = steps
+        .filter(step => step && (step.type === 'model_output' || step.type === 'text' || !step.type))
+        .flatMap(step => Array.isArray(step.content) ? step.content : typeof step.text === 'string' ? [{ type: 'text', text: step.text }] : [])
+        .filter(part => part && typeof part.text === 'string')
+        .map(part => part.text)
+        .join('\n')
+        .trim();
+      if (interactionReply) return interactionReply;
+    }
     const parts = data?.candidates?.[0]?.content?.parts;
     if (Array.isArray(parts)) {
       const joined = parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join('').trim();
@@ -815,34 +840,105 @@
     return '';
   }
 
+  function convertContentsToInteractionInput(contents) {
+    return contents.map(turn => {
+      const mappedParts = (turn.parts || []).map(part => {
+        if (part.inlineData) {
+          return {
+            type: 'image',
+            data: part.inlineData.data,
+            mime_type: part.inlineData.mimeType || 'image/jpeg'
+          };
+        }
+        return { type: 'text', text: String(part.text || '') };
+      });
+      return {
+        type: turn.role === 'model' ? 'model_output' : 'user_input',
+        content: mappedParts
+      };
+    });
+  }
+
+  function isInvalidApiKeyError(message = '', status = 0) {
+    if (status === 401 || status === 403) return true;
+    return /api key not valid|api_key_invalid|permission denied|unauthorized/i.test(message);
+  }
+
   function isRetryableGeminiError(message = '', status = 0) {
-    if (status === 429 || status === 503 || status >= 500 || status === 404) return true;
-    return /high demand|temporar|quota|rate|unavailable|not found|deprecated|overload/i.test(message);
+    if (isInvalidApiKeyError(message, status)) return false;
+    if (status === 429 || status === 503 || status >= 500 || status === 404 || status === 400) return true;
+    return /high demand|temporar|quota|rate|unavailable|not found|deprecated|no longer available|overload|aborted|timeout/i.test(message);
+  }
+
+  async function fetchGeminiWithTimeout(url, body, timeoutMs = 20000) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': API_KEY
+        },
+        body: JSON.stringify(body),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      const data = await response.json().catch(() => ({}));
+      return { response, data };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Gemini request timed out after 20s.');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function requestGeminiGenerateContent(contents, systemInstruction = getSystemInstruction()) {
-    if (!API_KEY) {
+    const key = (API_KEY || '').trim();
+    if (!key) {
       throw new Error('Gemini API key is not configured. Click "Configure API Key" or open HUD Settings.');
     }
+    API_KEY = key;
     const candidates = buildModelCandidates();
     let lastError = null;
 
     for (const model of candidates) {
+      // 1. Try recommended Interactions API first
+      try {
+        const payload = {
+          model,
+          input: convertContentsToInteractionInput(contents),
+          store: false
+        };
+        if (systemInstruction) payload.system_instruction = systemInstruction;
+
+        const { response, data } = await fetchGeminiWithTimeout(
+          'https://generativelanguage.googleapis.com/v1beta/interactions',
+          payload
+        );
+        if (response.ok && !data?.error) {
+          const reply = extractGeminiText(data);
+          if (reply) return reply;
+        } else {
+          const msg = data?.error?.message || `Interactions failed (${response.status})`;
+          lastError = new Error(msg);
+          if (isInvalidApiKeyError(msg, response.status)) throw lastError;
+        }
+      } catch (err) {
+        lastError = err;
+        if (isInvalidApiKeyError(err?.message || '')) throw err;
+      }
+
+      // 2. Fallback to generateContent endpoint for the same model
       try {
         const body = { contents };
         if (systemInstruction) {
           body.systemInstruction = { parts: [{ text: systemInstruction }] };
         }
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': API_KEY
-          },
-          body: JSON.stringify(body)
-        });
-        const data = await response.json().catch(() => ({}));
+        const { response, data } = await fetchGeminiWithTimeout(url, body);
         if (!response.ok || data?.error) {
           const msg = data?.error?.message || `Gemini request failed (${response.status})`;
           lastError = new Error(msg);
@@ -1008,7 +1104,7 @@
           }
         },
         () => resolve(`Location access was declined, ${userName}. Try "weather in <city>" instead.`),
-        { timeout: 10000, maximumAge: 300000 }
+        { timeout: 5000, maximumAge: 300000 }
       );
     });
   }
@@ -1938,7 +2034,7 @@
     if (el.speechRate) el.speechRate.value = String(speechRate);
     if (el.rateValue) el.rateValue.textContent = `${speechRate}x`;
 
-    const presets = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-flash-latest']);
+    const presets = new Set(['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-flash-latest']);
     if (presets.has(selectedModel)) {
       el.modelSelect.value = selectedModel;
       el.customModelInput.hidden = true;
@@ -1954,6 +2050,14 @@
   }
 
   function closeSettings() {
+    if (el.apiKeyInput) {
+      const typed = el.apiKeyInput.value.trim();
+      if (typed && typed !== API_KEY) {
+        API_KEY = typed;
+        localStorage.setItem(KEYS.apiKey, API_KEY);
+        updateTelemetry();
+      }
+    }
     el.settingsPanel.hidden = true;
     el.settingsScrim.hidden = true;
   }
@@ -2103,6 +2207,30 @@
       localStorage.setItem(KEYS.apiKey, val);
       el.keyFeedback.textContent = 'API key saved locally.';
       updateTelemetry();
+    });
+
+    el.testApiKey.addEventListener('click', async () => {
+      const val = el.apiKeyInput.value.trim();
+      if (!val) {
+        el.keyFeedback.textContent = 'Enter a Gemini API key first.';
+        return;
+      }
+      API_KEY = val;
+      localStorage.setItem(KEYS.apiKey, val);
+      updateTelemetry();
+      el.testApiKey.disabled = true;
+      el.keyFeedback.textContent = `Testing ${selectedModel}...`;
+      try {
+        await requestGeminiGenerateContent(
+          [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+          'Reply with OK only.'
+        );
+        el.keyFeedback.textContent = `Connected! ${selectedModel} responded.`;
+      } catch (err) {
+        el.keyFeedback.textContent = `Failed: ${err?.message || 'Unknown error'}`;
+      } finally {
+        el.testApiKey.disabled = false;
+      }
     });
 
     el.removeApiKey.addEventListener('click', () => {
